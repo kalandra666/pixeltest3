@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Territory XO - Mind Games AI</title>
+    <style>
+        body { background: #1a1a1a; color: #fff; display: flex; flex-direction: column; align-items: center; font-family: 'Segoe UI', sans-serif; padding-top: 20px; }
+        #scoreboard { display: flex; gap: 40px; margin-bottom: 15px; background: #333; padding: 10px 30px; border-radius: 50px; border: 2px solid #444; }
+        .score-item { text-align: center; }
+        .score-val { font-size: 2rem; font-weight: bold; display: block; }
+        .score-label { font-size: 0.8rem; text-transform: uppercase; color: #888; }
+        canvas { background: #fff; border: 5px solid #444; cursor: crosshair; }
+        #status { margin-bottom: 10px; font-size: 1.1rem; color: #00ffcc; font-weight: bold; height: 1.5rem; }
+    </style>
+</head>
+<body>
+    <div id="scoreboard">
+        <div class="score-item">
+            <span class="score-label">Player (X)</span>
+            <span id="scoreX" class="score-val" style="color: #ff4757;">0</span>
+        </div>
+        <div class="score-item">
+            <span class="score-label">CPU (O)</span>
+            <span id="scoreO" class="score-val" style="color: #ff4757;">0</span>
+        </div>
+    </div>
+    <div id="status">PLAYER X TURN</div>
+    <canvas id="gameCanvas" width="600" height="600"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const status = document.getElementById('status');
+        const scoreXEl = document.getElementById('scoreX');
+        const scoreOEl = document.getElementById('scoreO');
+        
+        const gridSize = 30;
+        const cols = 20, rows = 20;
+        let dots = []; 
+        let isCpuTurn = false;
+        let scoreX = 0, scoreO = 0;
+        
+        let lastAiInvitation = null;
+
+        function drawGrid() {
+            ctx.strokeStyle = "#f0f0f0";
+            ctx.lineWidth = 1;
+            for(let i=0; i<=600; i+=gridSize) {
+                ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,600); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(600,i); ctx.stroke();
+            }
+        }
+
+        function drawMarks() {
+            dots.forEach(d => {
+                const cx = d.x * gridSize + gridSize/2;
+                const cy = d.y * gridSize + gridSize/2;
+                ctx.font = "bold 20px Arial";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+
+                if (d.captured) {
+                    ctx.fillStyle = "#bbb";
+                    ctx.fillText(d.player, cx, cy);
+                    ctx.strokeStyle = "#999";
+                    ctx.lineWidth = 2;
+                    ctx.beginPath(); ctx.moveTo(cx-8, cy-8); ctx.lineTo(cx+8, cy+8); ctx.stroke();
+                } else {
+                    ctx.fillStyle = d.player === 'X' ? '#ff4757' : '#2f3542';
+                    ctx.fillText(d.player, cx, cy);
+                }
+            });
+        }
+
+        function drawLines() {
+            ctx.lineWidth = 3;
+            for (let i = 0; i < dots.length; i++) {
+                for (let j = i + 1; j < dots.length; j++) {
+                    const d1 = dots[i];
+                    const d2 = dots[j];
+                    if (d1.player === d2.player && d1.inLoop && d2.inLoop && !d1.captured && !d2.captured) {
+                        const dist = Math.max(Math.abs(d1.x - d2.x), Math.abs(d1.y - d2.y));
+                        if (dist === 1) {
+                            ctx.strokeStyle = d1.player === 'X' ? 'rgba(255, 71, 87, 0.6)' : 'rgba(47, 53, 66, 0.6)';
+                            ctx.beginPath();
+                            ctx.moveTo(d1.x * gridSize + gridSize/2, d1.y * gridSize + gridSize/2);
+                            ctx.lineTo(d2.x * gridSize + gridSize/2, d2.y * gridSize + gridSize/2);
+                            ctx.stroke();
+                        }
+                    }
+                }
+            }
+        }
+
+        function isPointInsideTerritory(x, y) {
+            if (getEnclosure(x, y, 'X', dots).isTrapped) return true;
+            if (getEnclosure(x, y, 'O', dots).isTrapped) return true;
+            return false;
+        }
+
+        function checkCapture(player, tempDots = dots, isSimulating = false) {
+            const opponent = player === 'X' ? 'O' : 'X';
+            let count = 0;
+            tempDots.forEach(target => {
+                if (target.player === opponent && !target.captured) {
+                    const result = getEnclosure(target.x, target.y, player, tempDots);
+                    if (result.isTrapped) {
+                        if (!isSimulating) {
+                            target.captured = true;
+                            result.wall.forEach(w => w.inLoop = true);
+                        }
+                        count++;
+                    }
+                }
+            });
+            return count;
+        }
+
+        function getEnclosure(startX, startY, wallPlayer, currentDots) {
+            const visited = new Set();
+            const queue = [[startX, startY]];
+            const wall = new Set();
+            visited.add(`${startX},${startY}`);
+            let reachesEdge = false;
+            while (queue.length > 0) {
+                const [cx, cy] = queue.shift();
+                if (cx <= 0 || cx >= cols - 1 || cy <= 0 || cy >= rows - 1) reachesEdge = true;
+                const neighbors = [[0,1],[0,-1],[1,0],[-1,0]];
+                for (let [dx, dy] of neighbors) {
+                    const nx = cx + dx, ny = cy + dy;
+                    if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+                    const blocker = currentDots.find(d => d.x === nx && d.y === ny && d.player === wallPlayer && !d.captured);
+                    if (blocker) { wall.add(blocker); } 
+                    else if (!visited.has(`${nx},${ny}`)) { visited.add(`${nx},${ny}`); queue.push([nx, ny]); }
+                }
+            }
+            return { isTrapped: !reachesEdge && wall.size > 0, wall: Array.from(wall) };
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawGrid();
+            drawLines();
+            drawMarks();
+            scoreXEl.innerText = scoreX;
+            scoreOEl.innerText = scoreO;
+        }
+
+        canvas.addEventListener('click', (e) => {
+            if (isCpuTurn) return;
+            const rect = canvas.getBoundingClientRect();
+            const x = Math.floor((e.clientX - rect.left) / gridSize);
+            const y = Math.floor((e.clientY - rect.top) / gridSize);
+            if (x >= 0 && x < cols && y >= 0 && y < rows) {
+                if (dots.find(d => d.x === x && d.y === y) || isPointInsideTerritory(x, y)) return;
+                dots.push({x, y, player: 'X', captured: false, inLoop: false});
+                scoreX += checkCapture('X');
+                render();
+                isCpuTurn = true;
+                status.innerText = "CPU THINKING...";
+                setTimeout(cpuMove, 400);
+            }
+        });
+
+        function cpuMove() {
+            let candidates = [];
+            for (let x = 0; x < cols; x++) {
+                for (let y = 0; y < rows; y++) {
+                    if (!dots.find(d => d.x === x && d.y === y) && !isPointInsideTerritory(x, y)) {
+                        candidates.push({x, y});
+                    }
+                }
+            }
+            if (candidates.length === 0) { status.innerText = "GAME OVER"; return; }
+
+            let bestScore = -Infinity;
+            let bestMove = null;
+            const lastPlayerMove = dots.filter(d => d.player === 'X').slice(-1)[0] || {x: 10, y: 10};
+
+            // STRATEGIC ANALYSIS
+            let activeO = dots.filter(d => d.player === 'O' && !d.captured).length;
+            let capturedO = dots.filter(d => d.player === 'O' && d.captured).length;
+            
+            // "Desperation" trigger: Only invite if significantly losing (O's captured > O's active)
+            let isLosingBadly = (capturedO > activeO * 1.5) && activeO > 0;
+            
+            // "Current Battle" check: See if AI has a strong presence near the player
+            let localO = dots.filter(d => d.player === 'O' && !d.captured && Math.abs(d.x - lastPlayerMove.x) < 4 && Math.abs(d.y - lastPlayerMove.y) < 4).length;
+            let hasHighProb = localO >= 3;
+
+            candidates.forEach(move => {
+                let score = 0;
+                
+                // 1. OFFENSIVE LETHALITY (Highest Priority)
+                let offDots = JSON.parse(JSON.stringify(dots));
+                offDots.push({x: move.x, y: move.y, player: 'O', captured: false, inLoop: false});
+                let kills = checkCapture('O', offDots, true);
+                score += kills * 50000;
+
+                // 2. DEFENSIVE WALL (Crucial Blocking)
+                let defDots = JSON.parse(JSON.stringify(dots));
+                defDots.push({x: move.x, y: move.y, player: 'X', captured: false, inLoop: false});
+                let blocks = checkCapture('X', defDots, true);
+                score += blocks * 40000;
+
+                // 3. EFFICIENCY FILTER (Anti-Blobbing)
+                // Penalty for placing a dot where O already has 3+ neighbors (avoids filling the center of its own walls)
+                let neighborsO = dots.filter(d => d.player === 'O' && !d.captured && Math.abs(d.x - move.x) <= 1 && Math.abs(d.y - move.y) <= 1).length;
+                if (neighborsO >= 3 && kills === 0 && blocks === 0) score -= 20000;
+
+                // 4. BATTLE LOGIC
+                const distToPlayer = Math.abs(move.x - lastPlayerMove.x) + Math.abs(move.y - lastPlayerMove.y);
+                
+                if (hasHighProb && !isLosingBadly) {
+                    // Stick to the current fight
+                    if (distToPlayer <= 2) score += 15000; 
+                } else if (isLosingBadly) {
+                    // INVASION: Think outside the box, find empty space
+                    let localDensity = dots.filter(d => Math.abs(d.x - move.x) <= 4 && Math.abs(d.y - move.y) <= 4).length;
+                    if (localDensity === 0) score += 30000; 
+                } else {
+                    // Standard tactical spacing
+                    if (distToPlayer <= 2) score += 5000;
+                }
+
+                // 5. BRIDGE BUILDING (Connecting separate O chains)
+                let bridgeO = dots.filter(d => d.player === 'O' && !d.captured && Math.max(Math.abs(d.x - move.x), Math.abs(d.y - move.y)) === 2).length;
+                score += bridgeO * 2000;
+
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestMove = move;
+                }
+            });
+
+            if (bestMove) {
+                // Update invitation status based on the finalized move
+                let localDensity = dots.filter(d => Math.abs(d.x - bestMove.x) <= 4 && Math.abs(d.y - bestMove.y) <= 4).length;
+                if (localDensity === 0) {
+                    status.innerText = "CPU INVADES NEW TERRITORY!";
+                } else {
+                    status.innerText = "PLAYER X TURN";
+                }
+
+                dots.push({x: bestMove.x, y: bestMove.y, player: 'O', captured: false, inLoop: false});
+                scoreO += checkCapture('O');
+            }
+            isCpuTurn = false;
+            render();
+        }
+        render();
+    </script>
+</body>
+</html>
